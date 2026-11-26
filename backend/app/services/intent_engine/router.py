@@ -12,10 +12,16 @@ Ordering contract (unchanged from existing pipeline):
   Intent router                        ← this module, runs AFTER triage
   BM25 retrieval / escalation / answer ← existing pipeline, runs LAST
 
-Guard rules (amendment 4):
-  greeting / thanks / goodbye are only handled directly when ALL of:
-    1. message token count <= INTENT_SHORT_MSG_TOKENS (default 6)
-    2. message contains no technical keyword from TECHNICAL_KEYWORDS set
+Guard rules (amendment 4 + confidence fix):
+  ALL direct handlers require confidence >= a threshold.
+  Small-talk (greeting/thanks/goodbye) uses INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD
+  (default 0.40) because single-word greetings score 0.46–0.76 with Naive Bayes.
+  Ticket intents use the higher INTENT_CONFIDENCE_THRESHOLD (default 0.60).
+
+  Additionally, greeting/thanks/goodbye are only handled directly when:
+    1. confidence >= INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD
+    2. message token count <= INTENT_SHORT_MSG_TOKENS (default 6)
+    3. message contains no technical keyword from TECHNICAL_KEYWORDS set
 
   Any message that contains a technical keyword goes to the pipeline,
   even when the classifier predicts greeting/thanks/goodbye.
@@ -23,6 +29,7 @@ Guard rules (amendment 4):
     "hi, my VPN is down"            → troubleshoot (has 'vpn')
     "thanks but wifi still broken"  → troubleshoot (has 'wifi')
     "good morning, printer offline" → troubleshoot (has 'printer')
+    "Print job is stuck in queue"   → pipeline (classifier greeting conf 0.322 < 0.40)
 """
 
 import re
@@ -127,9 +134,21 @@ def route_intent(message: str, state: Dict[str, Any]) -> Tuple[str, float, str]:
         f"msg={message[:60]!r}"
     )
 
-    # --- small-talk guard (amendment 4) ---
+    # --- small-talk guard (amendment 4 + confidence threshold fix) ---
     if intent in _SMALL_TALK_INTENTS:
         token_limit = getattr(settings, "INTENT_SHORT_MSG_TOKENS", 6)
+        small_talk_threshold = getattr(settings, "INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD", 0.40)
+
+        # Check confidence FIRST — catches misclassified non-greetings like
+        # "Print job is stuck in queue" (classified greeting at 0.322 < 0.40)
+        if confidence < small_talk_threshold:
+            logger.debug(
+                f"[IntentRouter] Low confidence ({confidence:.3f}) for small-talk "
+                f"intent={intent!r}; routing to pipeline."
+            )
+            return (intent, confidence, "pipeline")
+
+        # Check token count and technical keywords
         if _token_count(message) > token_limit or _has_technical_keyword(message):
             # Message is complex or technical — send to pipeline
             logger.debug(
@@ -137,7 +156,8 @@ def route_intent(message: str, state: Dict[str, Any]) -> Tuple[str, float, str]:
                 "routing to pipeline."
             )
             return (intent, confidence, "pipeline")
-        # Short, non-technical small talk → handle directly
+
+        # Confident, short, non-technical small talk → handle directly
         return (intent, confidence, intent)
 
     # --- explicit ticket intents ---

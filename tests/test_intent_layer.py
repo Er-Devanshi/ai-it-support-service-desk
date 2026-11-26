@@ -288,3 +288,27 @@ def test_thanks_but_wifi_routes_to_pipeline(monkeypatch):
     monkeypatch.setattr(settings, "USE_INTENT", True)
     _, _, target = route_intent("thanks but wifi still not working", {})
     assert target == "pipeline", f"Expected pipeline, got {target!r}"
+
+
+def test_low_confidence_small_talk_misclassification_routes_to_pipeline(monkeypatch):
+    """
+    'Print job is stuck in queue' is classified as greeting at confidence ~0.322,
+    which is below INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD (0.40).
+    It must route to the pipeline, not the greeting handler.
+
+    This test does NOT hard-code the confidence value: it only asserts that
+    the routing target is pipeline when classifier confidence < threshold,
+    regardless of what the classifier happens to predict.
+    """
+    monkeypatch.setattr(settings, "USE_INTENT", True)
+    # Use the default small-talk threshold (0.40)
+    monkeypatch.setattr(settings, "INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD", 0.40)
+
+    intent, confidence, target = route_intent("Print job is stuck in queue", {})
+
+    # Confirm the router sends this to the pipeline
+    assert target == "pipeline", (
+        f"'Print job is stuck in queue' should route to pipeline, "
+        f"but got target={target!r} (intent={intent!r}, conf={confidence:.3f}). "
+        f"If confidence is now >= 0.40, the threshold may need revisiting."
+    )

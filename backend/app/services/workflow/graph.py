@@ -541,6 +541,10 @@ def ticket_creation_node(state: ServiceDeskState) -> Dict[str, Any]:
     if state.get("ticket_created_id"):
         return {}
 
+    # Intent handlers (greeting/thanks/goodbye/check status/create ticket) already wrote their own reply and, if needed, their own ticket. Do not create another.
+    if state.get("intent_target", "pipeline") != "pipeline":
+        return {}
+
     message = state.get("message", "").lower()
     triage = state.get("triage", {})
     category = triage.get("category", "general")

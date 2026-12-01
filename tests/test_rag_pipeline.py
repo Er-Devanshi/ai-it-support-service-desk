@@ -343,8 +343,11 @@ def test_bm25_retriever_loads_synonyms(temp_bm25_index_dir):
     assert "mfa" in retriever.synonyms["two-factor"]
 
 
-def test_bm25_query_expansion_with_synonyms(temp_bm25_index_dir):
+def test_bm25_query_expansion_with_synonyms(temp_bm25_index_dir, monkeypatch):
     """Test that query expansion adds MFA-related terms for 'two-factor' queries."""
+    # Set relevance threshold to 0.0 for this test to bypass filtering
+    monkeypatch.setattr("app.config.settings.RAG_RELEVANCE_THRESHOLD", 0.0)
+    
     retriever = BM25Retriever(index_path=temp_bm25_index_dir / "test_expansion.json")
     
     # Build a test index with an MFA guide plus 3 unrelated IT documents

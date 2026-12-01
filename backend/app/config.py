@@ -50,11 +50,11 @@ class Settings:
     # Minimum classifier confidence for small-talk (greeting/thanks/goodbye) handlers.
     # Must be lower than INTENT_CONFIDENCE_THRESHOLD because single-word greetings
     # ("Hi" = 0.514, "Hello" = 0.458, "Bye" = 0.581) score below 0.60 with Naive Bayes
-    # on this training corpus. Set to 0.40 to block clear misclassifications like
-    # "Print job is stuck in queue" (greeting, conf 0.322) while passing all 5
-    # canonical short greetings.
+    # on this training corpus. Set to 0.35 to block clear misclassifications like
+    # "Print job is stuck in queue" (greeting, conf 0.322) while passing canonical greetings.
+    # Goodbye scores about 0.37, so 0.35 catches edge cases.
     INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD: float = float(
-        os.getenv("INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD", "0.40")
+        os.getenv("INTENT_SMALL_TALK_CONFIDENCE_THRESHOLD", "0.35")
     )
 
 

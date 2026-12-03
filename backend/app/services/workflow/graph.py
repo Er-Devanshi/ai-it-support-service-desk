@@ -428,14 +428,23 @@ def response_generation_node(state: ServiceDeskState) -> Dict[str, Any]:
             elif not isinstance(metadata, dict):
                 metadata = {}
             
-            # Get confidence_score from metadata with multiple fallbacks
-            top_retrieval_confidence = metadata.get("confidence_score", 0.0)
-            # Also check relevance_score as fallback if confidence_score not found
-            if top_retrieval_confidence == 0.0:
-                top_retrieval_confidence = doc_dict.get("relevance_score", 0.0)
+           # Prefer actual retrieval relevance score
+            top_retrieval_confidence = doc_dict.get("relevance_score")
+
+            # Fall back to metadata confidence only if relevance score is missing 
+            if top_retrieval_confidence is None:
+               top_retrieval_confidence = metadata.get("confidence_score", 0.0)
+
+            top_retrieval_confidence = float(top_retrieval_confidence or 0.0)
             
             # Debug: log confidence values for troubleshooting
-            logger.debug(f"Retrieval confidence: classifier={classifier_confidence:.3f}, retrieval={top_retrieval_confidence:.3f}")
+            logger.info(
+               f"DEBUG CHAT: docs_count={len(docs)}, "
+               f"classifier={classifier_confidence:.3f}, "
+               f"retrieval={top_retrieval_confidence:.3f}, "
+               f"first_doc_score={docs[0].get('relevance_score') if docs else None}python -m uvicorn app.main:app --host 127.0.0.1 --port 8000, "
+               f"first_doc_metadata={docs[0].get('metadata') if docs else None}"
+            )
     
     # ESCALATE RULE MOVED HERE: check immediately after getting confidence values
     # Escalate rule: low classifier confidence AND weak retrieval
@@ -498,10 +507,15 @@ def response_generation_node(state: ServiceDeskState) -> Dict[str, Any]:
             )
             chunks.append(chunk)
         
+        # Pass actual user message for Qwen context
+        user_message = state.get("message", "")
+        
         reply_content, should_escalate = build_response(
             category=category,
             retrieved_docs=chunks,
             relevance_threshold=settings.RAG_RELEVANCE_THRESHOLD,
+            user_query=user_message,  # NEW: pass actual user query
+            use_qwen=True,  # NEW: allow Qwen if enabled
         )
         
         note_text = f"Extractive response from {len(chunks)} retrieved documents (BM25)"

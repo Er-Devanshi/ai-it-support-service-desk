@@ -83,3 +83,11 @@ project_structure.txt
 
 # ----- Kiro IDE files -----
 .kiro/
+
+# Local Qwen environment
+backend/.venv-qwen/
+
+# Temporary test outputs
+qwen_check_result.txt
+test_health_chat_results.txt
+test_results.txt

@@ -2,10 +2,20 @@
 Pytest fixtures for ServiceDesk-AI.
 Sets up an isolated SQLite in-memory test database using StaticPool.
 No live external API calls are made during tests.
+
+CRITICAL: Qwen is disabled in tests to prevent native library access violations.
+llama-cpp-python is NOT thread-safe; concurrent test execution would crash with
+"Windows fatal exception: access violation". Solution: set QWEN_ENABLED=false
+before app initialization.
 """
 
 import os
 import pytest
+
+# MUST set QWEN_ENABLED before ANY app imports, since app.main imports app.config
+# which reads environment variables at module-load time.
+os.environ["QWEN_ENABLED"] = "false"
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

@@ -79,5 +79,15 @@ class Settings:
     RAG_CHUNK_OVERLAP: int = int(os.getenv("RAG_CHUNK_OVERLAP", "80"))
     RAG_ENABLED: bool = os.getenv("RAG_ENABLED", "true").lower() in ("true", "1", "yes")
 
+        # Qwen2.5-3B-Instruct Local Provider
+    QWEN_ENABLED: bool = os.getenv("QWEN_ENABLED", "false").lower() in ("true", "1", "yes")
+    QWEN_MODEL_PATH: str = os.getenv("QWEN_MODEL_PATH", "")
+    QWEN_N_THREADS: int = int(os.getenv("QWEN_N_THREADS", "8"))
+    QWEN_N_GPU_LAYERS: int = int(os.getenv("QWEN_N_GPU_LAYERS", "20"))
+    QWEN_N_CTX: int = int(os.getenv("QWEN_N_CTX", "2048"))
+    QWEN_MAX_TOKENS: int = int(os.getenv("QWEN_MAX_TOKENS", "500"))
+    QWEN_TEMPERATURE: float = float(os.getenv("QWEN_TEMPERATURE", "0.3"))
+    QWEN_TIMEOUT: int = int(os.getenv("QWEN_TIMEOUT", "30"))
+
 
 settings = Settings()

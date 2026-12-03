@@ -92,6 +92,32 @@ This guide provides standard operating procedures for resolving Wi-Fi connectivi
 - Flush DNS cache: `ipconfig /flushdns` (Windows)
 - Obtain network configuration details: `ipconfig /all` (Windows)
 
+### Wi-Fi Connected but No Internet Access
+
+**Symptoms:**
+- The device shows that it is connected to Wi-Fi, but websites do not open.
+- Windows displays "Connected, no internet" or "No Internet".
+- The Wi-Fi connection is active, but applications cannot access online services.
+
+**Step-by-step resolution:**
+
+1. **Check whether the issue affects other devices.** Connect another device to the same Wi-Fi network and test internet access. If multiple devices are affected, the issue may be with the router, access point, or internet service.
+
+2. **Reconnect to the Wi-Fi network.** Turn Wi-Fi off and on, then disconnect and reconnect to the correct network.
+
+3. **Restart the device.** Restart the computer and test the connection again.
+
+4. **Check the network configuration.** On Windows, open Command Prompt and run `ipconfig`. Confirm that the Wi-Fi adapter has a valid IP address and default gateway. If the address begins with `169.254`, the device may not have received an IP address from DHCP.
+
+5. **Renew the network configuration.** If appropriate, open Command Prompt and run `ipconfig /release` followed by `ipconfig /renew`. Note: this temporarily disconnects the network.
+
+6. **Check whether the issue is DNS-related.** Try accessing a website by name. If network connectivity works but websites do not resolve, DNS may be the cause. Run `ipconfig /flushdns` and test again.
+
+7. **Run the Windows network troubleshooter.** Go to Settings → System → Troubleshoot → Other troubleshooters → Network and Internet.
+
+**Escalation:**
+If the issue persists, or multiple users are affected, contact IT Network Support. Provide the Wi-Fi network name, approximate time the issue started, and whether other devices are affected.
+
 ### Escalation Criteria
 - Escalate to IT Network Engineering if entire team cannot connect.
 - Escalate if signal strength is less than -70 dBm (very weak).

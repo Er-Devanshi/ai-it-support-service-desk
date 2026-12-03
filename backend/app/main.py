@@ -27,6 +27,11 @@ async def lifespan(app: FastAPI):
     # Initialize BM25 index from knowledge base if missing or empty
     _initialize_bm25_index()
     
+    # Initialize Qwen provider if enabled (best-effort)
+    if settings.QWEN_ENABLED:
+        from app.services.nlp.responder import initialize_qwen
+        initialize_qwen()
+    
     yield
     logger.info("Shutting down ServiceDesk-AI backend.")
 

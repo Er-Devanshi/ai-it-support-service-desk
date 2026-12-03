@@ -5,6 +5,10 @@ Never invents or hallucinates content. Extracts only real steps (numbered/bullet
 from retrieved docs, joined as clean prose. Never includes metadata lines like CATEGORY:, Title:, etc.
 
 If no documents meet the relevance threshold, suggests ticket creation/escalation.
+
+Optional Qwen2.5-3B-Instruct integration for response rephrasing (disabled by default).
+When enabled and available, Qwen rephrase extracted steps for clarity.
+Fallback to extractive response if Qwen unavailable or fails.
 """
 
 import re
@@ -13,6 +17,59 @@ from typing import List, Dict, Optional, Tuple
 from app.services.rag.retrieval_interface import RetrievedChunk
 from app.config import settings
 from app.utils.logger import logger
+
+
+# Global Qwen provider instance (lazy-loaded on first use)
+_qwen_provider: Optional[object] = None
+_qwen_initialized = False
+
+
+def initialize_qwen() -> bool:
+    """
+    Initialize Qwen provider if enabled.
+    
+    Returns:
+        True if Qwen loaded successfully, False otherwise
+    """
+    global _qwen_provider, _qwen_initialized
+    
+    if _qwen_initialized:
+        return _qwen_provider is not None
+    
+    _qwen_initialized = True
+    
+    if not settings.QWEN_ENABLED:
+        logger.debug("Qwen integration disabled (QWEN_ENABLED=false)")
+        return False
+    
+    if not settings.QWEN_MODEL_PATH:
+        logger.warning("Qwen enabled but QWEN_MODEL_PATH not set. Disabling.")
+        return False
+    
+    try:
+        from app.services.llm_providers.qwen_local import QwenLocalProvider
+        
+        _qwen_provider = QwenLocalProvider(
+            model_path=settings.QWEN_MODEL_PATH,
+            n_threads=settings.QWEN_N_THREADS,
+            n_gpu_layers=settings.QWEN_N_GPU_LAYERS,
+            n_ctx=settings.QWEN_N_CTX,
+            verbose=False,
+        )
+        
+        if _qwen_provider.is_available:
+            logger.info("✓ Qwen provider initialized and ready")
+            return True
+        else:
+            logger.warning("Qwen provider failed to load. Using extractive-only responses.")
+            _qwen_provider = None
+            return False
+    
+    except Exception as e:
+        logger.error(f"Failed to initialize Qwen provider: {e}")
+        _qwen_provider = None
+        return False
+
 
 
 def extract_steps_from_content(text: str) -> List[str]:
@@ -95,18 +152,84 @@ def extract_steps_from_content(text: str) -> List[str]:
     return steps
 
 
+def _merge_related_chunks(chunks: List[RetrievedChunk]) -> str:
+    """
+    Merge chunks that are part of the same section.
+    
+    If chunks have titles like:
+      - "Topic — Section Name (Part 1)"
+      - "Topic — Section Name (Part 2)"
+    
+    They are merged into a single content block with both parts combined.
+    
+    Args:
+        chunks: List of RetrievedChunk objects, potentially from the same section
+    
+    Returns:
+        Combined content string from all related chunks
+    """
+    if not chunks:
+        return ""
+    
+    if len(chunks) == 1:
+        return chunks[0].content
+    
+    # Extract base title (remove " (Part N)" suffix)
+    def get_base_title(title: str) -> str:
+        return re.sub(r'\s*\(Part\s+\d+\)\s*$', '', title, flags=re.IGNORECASE)
+    
+    base_title = get_base_title(chunks[0].title)
+    
+    # Collect all chunks with the same base title
+    related_chunks = [
+        chunk for chunk in chunks
+        if get_base_title(chunk.title) == base_title
+    ]
+    
+    # Sort by part number if present, otherwise keep original order
+    def extract_part_num(title: str) -> int:
+        match = re.search(r'\(Part\s+(\d+)\)', title, re.IGNORECASE)
+        return int(match.group(1)) if match else 999
+    
+    related_chunks.sort(key=lambda c: extract_part_num(c.title))
+    
+    # Merge content, removing duplicate headers and metadata
+    merged_lines = []
+    seen_headers = set()
+    
+    for chunk in related_chunks:
+        lines = chunk.content.split('\n')
+        for line in lines:
+            stripped = line.strip()
+            
+            # Skip duplicate section headers
+            if stripped.startswith('Topic:') or stripped.startswith('Title:'):
+                if stripped in seen_headers:
+                    continue
+                seen_headers.add(stripped)
+            
+            merged_lines.append(line)
+    
+    merged_content = '\n'.join(merged_lines).strip()
+    return merged_content
+
+
 def build_response(
     category: str,
     retrieved_docs: List[RetrievedChunk],
     relevance_threshold: float = settings.RAG_RELEVANCE_THRESHOLD,
+    user_query: str = "",
+    use_qwen: bool = True,
 ) -> Tuple[str, bool]:
     """
-    Build an extractive response from retrieved chunks.
+    Build a response from retrieved chunks.
     
     Args:
-        category: Issue category (for filtering)
+        category: Issue category (for context)
         retrieved_docs: List of RetrievedChunk from retriever
         relevance_threshold: Minimum relevance score to use
+        user_query: Original user message (for Qwen context, ignored if use_qwen=False)
+        use_qwen: If True, attempt Qwen rephrasing (default). If False, extractive only.
     
     Returns:
         (response_text, should_escalate)
@@ -128,30 +251,139 @@ def build_response(
             True,  # escalate
         )
     
-    # Build response from first good doc (most relevant)
-    doc = good_docs[0]
+    # === FIX: Merge related chunks from the same section ===
+    # If we have multiple chunks with the same base title (e.g., "... (Part 1)", "... (Part 2)"),
+    # merge them to get complete steps from the entire section instead of just the first chunk.
+    merged_content = _merge_related_chunks(good_docs)
     
-    # Build intro from document title (not category)
-    intro = f"Here is the guide: {doc.title}"
+    # Use first doc's title for display
+    doc_title = good_docs[0].title
     
-    # Extract steps from content
-    steps = extract_steps_from_content(doc.content)
+    # Extract steps from merged content (which may include multiple chunks)
+    steps = extract_steps_from_content(merged_content)
     
-    if not steps:
-        # No steps found, use first 3 sentences of content
-        sentences = re.split(r'(?<=[.!?])\s+', doc.content)[:3]
-        content_snippet = ' '.join(sentences)
-        response = f"{intro}\n\n{content_snippet}"
-    else:
-        # Format steps
-        response = intro + "\n"
+    # Try Qwen rephrasing if enabled, available, and we have steps to rephrase
+    if use_qwen and steps and _qwen_provider and _qwen_provider.is_available:
+        try:
+            refined_steps = _rephrase_with_qwen(steps, category, user_query, doc_title)
+            if refined_steps:
+                steps = refined_steps  # Use refined steps
+        except Exception as e:
+            # Qwen failed, fall back to extractive (use_qwen prevents infinite recursion)
+            logger.debug(f"Qwen rephrasing failed: {e}, using extractive steps")
+    
+    # Format response with steps (either original extracted or Qwen-rephrased)
+    response = f"Here is the guide: {doc_title}\n"
+    
+    if steps:
         for step in steps:
             response += f"\n• {step}"
+    else:
+        # No steps found, use first 3 sentences of merged content
+        sentences = re.split(r'(?<=[.!?])\s+', merged_content)[:3]
+        content_snippet = ' '.join(sentences)
+        response = f"Here is the guide: {doc_title}\n\n{content_snippet}"
     
-    # Add Source line (REQUIRED)
-    response += f"\n\n**Source:** {doc.title}"
+    # Add Source line (REQUIRED - never omit)
+    response += f"\n\n**Source:** {doc_title}"
     
     return response, False  # no escalation needed
+
+
+def _rephrase_with_qwen(
+    steps: List[str],
+    category: str,
+    user_query: str,
+    doc_title: str,
+) -> Optional[List[str]]:
+    """
+    Rephrase extracted steps using Qwen for clarity.
+    
+    Returns:
+        List of rephrased steps, or None if rephrasing failed
+    """
+    if not steps or not user_query:
+        return None
+    
+    # Build prompt - constrained to stay faithful to KB
+    prompt = f"""You are an IT support assistant. Using the provided troubleshooting steps, 
+rewrite them in clear, numbered format for a non-technical user.
+
+Category: {category}
+User Issue: {user_query}
+Knowledge Base: {doc_title}
+
+Original Steps:
+{chr(10).join(['- ' + s for s in steps])}
+
+Rewrite as numbered steps (1. 2. 3. etc). Keep each step concise (1-2 sentences max).
+Do not add new steps or modify the troubleshooting logic.
+Stay faithful to the original KB content.
+
+Rephrased Steps:"""
+    
+    try:
+        response = _qwen_provider.generate(
+            prompt=prompt,
+            max_tokens=settings.QWEN_MAX_TOKENS,
+            temperature=settings.QWEN_TEMPERATURE,
+            timeout=settings.QWEN_TIMEOUT,
+        )
+        
+        # Parse numbered response
+        logger.info("QWEN RAW OUTPUT: %s", response)
+        refined = _parse_qwen_response(response)
+        logger.info("QWEN PARSED STEPS: %s", refined)
+        return refined if refined else None
+    
+    except Exception as e:
+        logger.debug(f"Qwen generation error: {e}")
+        return None
+
+
+def _parse_qwen_response(response: str) -> Optional[List[str]]:
+    """
+    Parse numbered steps from Qwen output.
+    Remove duplicate steps while preserving their order.
+    """
+    if not response or not response.strip():
+        return None
+
+    steps = []
+    seen_steps = set()
+
+    for line in response.strip().splitlines():
+        line = line.strip()
+
+        if not line:
+            continue
+
+        match = re.match(r"^\d+[\.\)]\s+(.+)$", line)
+
+        if match:
+            step_text = match.group(1).strip()
+            # Remove unnecessary trailing instruction text generated by the model
+            step_text = re.sub(
+               r"\s+To fix\b.*$",
+               "",
+               step_text,
+               flags=re.IGNORECASE
+            ).strip()
+
+            if not step_text:
+                continue
+
+            normalized_step = re.sub(
+                r"\s+",
+                " ",
+                step_text.lower()
+            ).strip()
+
+            if normalized_step not in seen_steps:
+                seen_steps.add(normalized_step)
+                steps.append(step_text)
+
+    return steps if steps else None
 
 
 def build_escalation_response(reason: Optional[str] = None) -> str:

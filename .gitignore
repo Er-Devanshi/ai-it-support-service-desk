@@ -91,3 +91,6 @@ backend/.venv-qwen/
 qwen_check_result.txt
 test_health_chat_results.txt
 test_results.txt
+
+# Local LLM model files
+*.gguf

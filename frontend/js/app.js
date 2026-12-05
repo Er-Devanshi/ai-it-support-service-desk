@@ -4,7 +4,7 @@
    ServiceDesk-AI — Advanced Frontend Application
    ============================================================ */
 
-const API = "http://127.0.0.1:8000";
+const API = window.location.origin;
 
 // State
 let authToken   = sessionStorage.getItem("sd_token") || null;
